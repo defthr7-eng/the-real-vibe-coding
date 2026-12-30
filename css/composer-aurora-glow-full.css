@@ -1,0 +1,857 @@
+/* OK Aurora 星潮 III · Full（双层反向周圈流光 · 性能优化完整背景版） | T3 Code | 8×8 Bayer, 1.5 CSS px
+   性能优化：时钟与色板移出 [data-chat-canvas] 改为叶子伪元素独立运行（零时间线样式重算）；
+   固定光晕高斯核；发送/停止键 100% GPU 合成线程运行。
+   保留 1.5px 8×8 拜耳双涡旋呼吸云与五色光谱联动（对话页柔和压暗至 34%，工作中回升至 50%）。 */
+@property --ah-rest { syntax: "<number>"; inherits: false; initial-value: 0; }
+@property --ah-ready { syntax: "<number>"; inherits: false; initial-value: 0; }
+@property --ah-text { syntax: "<number>"; inherits: false; initial-value: 0; }
+@property --ah-live { syntax: "<number>"; inherits: false; initial-value: 0; }
+@keyframes ah-rest  { from { --ah-rest: 0; }  to { --ah-rest: 1; } }
+@keyframes ah-ready { from { --ah-ready: 0; } to { --ah-ready: 1; } }
+@keyframes ah-text  { from { --ah-text: 0; }  to { --ah-text: 1; } }
+@keyframes ah-live  { from { --ah-live: 0; }  to { --ah-live: 1; } }
+
+/* 状态色板（仅在状态切换时平滑过渡，平时静止零重算） */
+@property --vx-a { syntax: "<color>"; inherits: true; initial-value: #9977ed; }
+@property --vx-b { syntax: "<color>"; inherits: true; initial-value: #6574ff; }
+@property --vx-c { syntax: "<color>"; inherits: true; initial-value: #c181ea; }
+@property --vx-d { syntax: "<color>"; inherits: true; initial-value: #69baff; }
+@property --vx-e { syntax: "<color>"; inherits: true; initial-value: #ed8dc1; }
+@property --vx-dim { syntax: "<number>"; inherits: false; initial-value: 0.86; }
+@property --vx-span { syntax: "<number>"; inherits: false; initial-value: 1; }
+@property --vx-rise { syntax: "<number>"; inherits: false; initial-value: 0.35; }
+@property --vx-swirl { syntax: "<number>"; inherits: false; initial-value: 0.06; }
+@property --vx-beat { syntax: "<number>"; inherits: true; initial-value: 0.15; }
+@property --as-power { syntax: "<number>"; inherits: true; initial-value: .075; }
+
+/* 连续 60fps 叶子时钟（全部 inherits: false，严禁顺着聊天时间线向下继承） */
+@property --vx-p { syntax: "<angle>"; inherits: false; initial-value: -58deg; }
+@property --vx-q { syntax: "<angle>"; inherits: false; initial-value: 24deg; }
+@property --vx-t { syntax: "<angle>"; inherits: false; initial-value: 100deg; }
+@property --vx-m { syntax: "<number>"; inherits: false; initial-value: 0; }
+@property --vx-echo { syntax: "<number>"; inherits: false; initial-value: 0; }
+@property --vx-grip { syntax: "<number>"; inherits: false; initial-value: 1; }
+@property --as-wave { syntax: "<percentage>"; inherits: false; initial-value: 94%; }
+@property --as-flash { syntax: "<number>"; inherits: false; initial-value: 0; }
+
+/* 修复双滚动条：T3 原生 [data-chat-column] 使用 overflow-x: hidden，按 CSS 规范会把 overflow-y 提升为 auto；
+   输入框外晕 inset: -42px 超出底部便会触发整列出现第二条纵向滚动条。改用 overflow: clip 彻底消除双滚动条。 */
+[data-chat-column] {
+  overflow: clip !important;
+}
+
+/* 仅提亮左右分屏中间的竖向分割线，保留全局无边框极简观感 */
+[data-preview-panel-mode="inline"][data-preview-panel-maximized="false"] {
+  border-left-color: rgb(255 255 255 / 16%) !important;
+}
+:where(:root:not(.dark)) [data-preview-panel-mode="inline"][data-preview-panel-maximized="false"] {
+  border-left-color: rgb(0 0 0 / 14%) !important;
+}
+
+/* 用户消息气泡加 1px 柔和内描边（仅限带底色的文本气泡），深沉底色下依然轮廓利落、文字清晰 */
+:where(:root.dark) [data-user-message-bubble].bg-message {
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 9%) !important;
+}
+
+/* =====================================================================
+   1. 零祖先重算架构：状态色板与时钟开关仅下发到输入框宿主与背景叶子伪元素
+      [data-chat-canvas] 不挂任何动画/过渡，聊天记录几千个节点全程 0 次每帧 RecalcStyle。
+      所有状态选择器等权按序覆盖。
+   ===================================================================== */
+/* 静息 · 梅紫与靛蓝，宽缓星潮 */
+[data-chat-canvas] [data-slot="composer-host"]:where(:has([data-chat-composer-form])),
+[data-chat-canvas] [data-workspace-area="conversation"]::before,
+[data-chat-canvas] [data-workspace-area="conversation"]::after {
+  --vx-a: #9977ed; --vx-b: #6574ff; --vx-c: #c181ea; --vx-d: #69baff; --vx-e: #ed8dc1;
+  --vx-dim: 0.86; --vx-span: 1; --vx-rise: 0.35; --vx-swirl: 0.06; --vx-beat: 0.15;
+  --vx-event: none;
+  --ah-clock: running;
+  --ah-input: paused;
+  --ah-draft: paused;
+  --ah-stream: paused;
+}
+
+/* 聚焦 · 冰青与紫罗兰，内收聚拢 */
+[data-chat-canvas]:where(:has([data-chat-composer-form]:focus-within)) [data-slot="composer-host"]:where(:has([data-chat-composer-form])),
+[data-chat-canvas]:where(:has([data-chat-composer-form]:focus-within)) [data-workspace-area="conversation"]::before,
+[data-chat-canvas]:where(:has([data-chat-composer-form]:focus-within)) [data-workspace-area="conversation"]::after {
+  --vx-a: #82baff; --vx-b: #62dfff; --vx-c: #b78aff; --vx-d: #98fff7; --vx-e: #8783ff;
+  --vx-dim: 0.95; --vx-span: 0.63; --vx-rise: 0.54; --vx-swirl: 0.21; --vx-beat: 0.27;
+  --ah-clock: running; --ah-input: running; --ah-draft: paused; --ah-stream: paused;
+}
+/* 草稿 · 翡翠蓝，侧翼轻摆 */
+[data-chat-canvas]:where(:has([data-chat-composer-transition-actions] button[type="submit"]:enabled)) [data-slot="composer-host"]:where(:has([data-chat-composer-form])),
+[data-chat-canvas]:where(:has([data-chat-composer-transition-actions] button[type="submit"]:enabled)) [data-workspace-area="conversation"]::before,
+[data-chat-canvas]:where(:has([data-chat-composer-transition-actions] button[type="submit"]:enabled)) [data-workspace-area="conversation"]::after {
+  --vx-a: #52dac6; --vx-b: #48caff; --vx-c: #6af2b1; --vx-d: #99fff1; --vx-e: #617cff;
+  --vx-dim: 0.99; --vx-span: 0.86; --vx-rise: 0.63; --vx-swirl: 0.32; --vx-beat: 0.5;
+  --ah-clock: running; --ah-input: running; --ah-draft: running; --ah-stream: paused;
+}
+/* 打字 · 薄荷与青金，双拍脉冲 */
+[data-chat-canvas]:where(:has([data-chat-composer-form]:focus-within):has(.composer-tiptap:not([data-idle-caret])):has([data-chat-composer-transition-actions] button[type="submit"]:enabled)) [data-slot="composer-host"]:where(:has([data-chat-composer-form])),
+[data-chat-canvas]:where(:has([data-chat-composer-form]:focus-within):has(.composer-tiptap:not([data-idle-caret])):has([data-chat-composer-transition-actions] button[type="submit"]:enabled)) [data-workspace-area="conversation"]::before,
+[data-chat-canvas]:where(:has([data-chat-composer-form]:focus-within):has(.composer-tiptap:not([data-idle-caret])):has([data-chat-composer-transition-actions] button[type="submit"]:enabled)) [data-workspace-area="conversation"]::after {
+  --vx-a: #61f1ce; --vx-b: #5abaff; --vx-c: #42efac; --vx-d: #c3fff1; --vx-e: #797fff;
+  --vx-dim: 1.04; --vx-span: 0.78; --vx-rise: 0.86; --vx-swirl: 0.52; --vx-beat: 1;
+  --ah-clock: running; --ah-input: running; --ah-draft: running; --ah-stream: running;
+}
+/* 工作中或提交中 · 五色星潮双涡旋 */
+[data-chat-canvas]:where(:has([data-timeline-row-kind="working"], [data-timeline-row-kind="work-live"], [data-chat-composer-transition-actions] button[type="button"]:enabled svg[viewBox="0 0 12 12"] rect[width="8"][height="8"], [data-chat-composer-transition-actions] button[type="submit"][aria-busy="true"])) [data-slot="composer-host"]:where(:has([data-chat-composer-form])),
+[data-chat-canvas]:where(:has([data-timeline-row-kind="working"], [data-timeline-row-kind="work-live"], [data-chat-composer-transition-actions] button[type="button"]:enabled svg[viewBox="0 0 12 12"] rect[width="8"][height="8"], [data-chat-composer-transition-actions] button[type="submit"][aria-busy="true"])) [data-workspace-area="conversation"]::before,
+[data-chat-canvas]:where(:has([data-timeline-row-kind="working"], [data-timeline-row-kind="work-live"], [data-chat-composer-transition-actions] button[type="button"]:enabled svg[viewBox="0 0 12 12"] rect[width="8"][height="8"], [data-chat-composer-transition-actions] button[type="submit"][aria-busy="true"])) [data-workspace-area="conversation"]::after {
+  --vx-a: #a479ff; --vx-b: #54d9ff; --vx-c: #f277c5; --vx-d: #8585ff; --vx-e: #ffb49d;
+  --vx-dim: 1.07; --vx-span: 1.04; --vx-rise: 1; --vx-swirl: 0.87; --vx-beat: 0.78;
+  --ah-clock: running; --ah-input: running; --ah-draft: paused; --ah-stream: running;
+}
+/* 插话 · 碧青与紫电，反向穿梭 */
+[data-chat-canvas]:where(:has([data-chat-composer-transition-actions] button[type="submit"]:enabled :is(svg.lucide-corner-up-right, svg.lucide-list-plus))) [data-slot="composer-host"]:where(:has([data-chat-composer-form])),
+[data-chat-canvas]:where(:has([data-chat-composer-transition-actions] button[type="submit"]:enabled :is(svg.lucide-corner-up-right, svg.lucide-list-plus))) [data-workspace-area="conversation"]::before,
+[data-chat-canvas]:where(:has([data-chat-composer-transition-actions] button[type="submit"]:enabled :is(svg.lucide-corner-up-right, svg.lucide-list-plus))) [data-workspace-area="conversation"]::after {
+  --vx-a: #53ebce; --vx-b: #9972ff; --vx-c: #53dfff; --vx-d: #deb1ff; --vx-e: #73ffce;
+  --vx-dim: 1.03; --vx-span: 0.9; --vx-rise: 0.76; --vx-swirl: -0.76; --vx-beat: 0.9;
+  --ah-clock: running; --ah-input: running; --ah-draft: running; --ah-stream: running;
+}
+/* 待继续 · 暖金、琥珀与暮紫，余烬慢呼吸 */
+[data-chat-canvas]:where(:has([data-chat-composer-transition-actions] button[type="button"] svg.lucide-play)) [data-slot="composer-host"]:where(:has([data-chat-composer-form])),
+[data-chat-canvas]:where(:has([data-chat-composer-transition-actions] button[type="button"] svg.lucide-play)) [data-workspace-area="conversation"]::before,
+[data-chat-canvas]:where(:has([data-chat-composer-transition-actions] button[type="button"] svg.lucide-play)) [data-workspace-area="conversation"]::after {
+  --vx-a: #ffc67d; --vx-b: #ff995d; --vx-c: #bd87ed; --vx-d: #ffe4a6; --vx-e: #f98983;
+  --vx-dim: 0.93; --vx-span: 0.88; --vx-rise: 0.26; --vx-swirl: 0.02; --vx-beat: 0.08;
+  --ah-clock: running; --ah-input: paused; --ah-draft: paused; --ah-stream: paused;
+}
+/* 停止中 · 珊瑚与赤金，迅速收束回弹 */
+[data-chat-canvas]:where(:has([data-chat-composer-transition-actions] button[type="button"]:disabled svg[viewBox="0 0 12 12"] rect[width="8"][height="8"])) [data-slot="composer-host"]:where(:has([data-chat-composer-form])),
+[data-chat-canvas]:where(:has([data-chat-composer-transition-actions] button[type="button"]:disabled svg[viewBox="0 0 12 12"] rect[width="8"][height="8"])) [data-workspace-area="conversation"]::before,
+[data-chat-canvas]:where(:has([data-chat-composer-transition-actions] button[type="button"]:disabled svg[viewBox="0 0 12 12"] rect[width="8"][height="8"])) [data-workspace-area="conversation"]::after {
+  --vx-a: #ff856b; --vx-b: #ff4c64; --vx-c: #ffb054; --vx-d: #ffad8c; --vx-e: #ff7160;
+  --vx-dim: 1; --vx-span: 0.54; --vx-rise: 0.42; --vx-swirl: 0.09; --vx-beat: 0.22;
+  --vx-event: vx-fold .65s ease-out both;
+  --ah-clock: running; --ah-input: paused; --ah-draft: paused; --ah-stream: paused;
+  transition-duration: .24s !important;
+}
+
+@keyframes vx-orbit { from { --vx-p: 0deg; } to { --vx-p: 360deg; } }
+@keyframes vx-current { from { --vx-q: 0deg; } to { --vx-q: 360deg; } }
+@keyframes vx-spectrum { from { --vx-t: 0deg; } to { --vx-t: 360deg; } }
+@keyframes vx-breath {
+  0%, 100% { --vx-m: 0; --vx-echo: .08; }
+  22% { --vx-echo: 1; }
+  41% { --vx-echo: .16; }
+  49% { --vx-m: 1; }
+  66% { --vx-echo: .78; }
+  89% { --vx-echo: 0; }
+}
+@keyframes vx-fold {
+  0% { --vx-grip: 1; }
+  42% { --vx-grip: .31; }
+  72% { --vx-grip: 1.14; }
+  100% { --vx-grip: 1; }
+}
+
+/* =====================================================================
+   2. 背景矢量光场 & 8×8 拜耳 1.5px 晶化扩散波层（仅叶子伪元素自转，零消息节点开销）
+   ===================================================================== */
+[data-workspace-area="conversation"] {
+  position: relative !important;
+  isolation: isolate !important;
+  overflow: clip !important;
+}
+[data-workspace-area="conversation"]::before,
+[data-workspace-area="conversation"]::after {
+  content: "" !important;
+  position: absolute !important;
+  inset: 0 !important;
+  z-index: -1 !important;
+  pointer-events: none !important;
+  contain: layout style !important;
+  transition:
+    --vx-a .55s ease, --vx-b .55s ease, --vx-c .55s ease, --vx-d .55s ease, --vx-e .55s ease,
+    --vx-dim .55s ease, --vx-span .55s ease, --vx-rise .55s ease, --vx-swirl .55s ease, --vx-beat .55s ease !important;
+  animation:
+    vx-orbit 13.7s -11.3s linear infinite,
+    vx-current 8.4s -.56s linear infinite,
+    vx-spectrum 19.3s -5.1s linear infinite,
+    vx-breath 3.13s -1.15s ease-in-out infinite,
+    var(--vx-event) !important;
+  animation-play-state:
+    var(--ah-clock), var(--ah-clock), var(--ah-clock), var(--ah-clock), var(--ah-clock) !important;
+  --vx-blue: calc(32% + 27% * sin(var(--vx-t)) + 5% * cos(var(--vx-q)));
+  --vx-rose: calc(29% + 24% * cos(var(--vx-t)) + 5% * sin(var(--vx-p)));
+  --as-b: color-mix(in oklab, var(--vx-d) var(--vx-blue), var(--vx-b));
+  --as-c: color-mix(in oklab, var(--vx-e) var(--vx-rose), var(--vx-c));
+  --as-a: color-mix(in oklab, var(--vx-a) 68%, color-mix(in oklab, var(--vx-b) calc(50% + 47% * sin(var(--vx-q))), var(--vx-c)));
+  --as-d: color-mix(in oklab, var(--vx-d) 74%, var(--as-a));
+  --as-e: color-mix(in oklab, var(--vx-e) 77%, var(--as-c));
+  --vx-kick: calc(var(--vx-beat) * (var(--vx-echo) - .45));
+
+  /* 双涡旋轨道与五光团仅在可见背景伪元素上计算 */
+  --vx-twist: calc(var(--vx-p) + var(--vx-swirl) * 83deg * sin(var(--vx-q)));
+  --vx-radius: calc(var(--vx-grip) * var(--vx-span) * (1 + .24 * var(--vx-kick)));
+  --vx-sway: calc(sin(var(--vx-twist)) * var(--vx-radius));
+  --as-x: calc(50% + 29% * var(--vx-sway));
+  --as-y: calc(50% - var(--vx-grip) * (21% + 15% * var(--vx-rise) * cos(var(--vx-twist)) + 3% * var(--vx-kick)));
+  --vx-u: calc(50% - var(--vx-radius) * (26% * sin(var(--vx-twist) + 18deg) + 6% * cos(var(--vx-q))));
+  --vx-v: calc(50% + var(--vx-grip) * (20% + 14% * var(--vx-rise) * cos(var(--vx-twist) - 34deg) - 4% * sin(var(--vx-q))));
+  --vx-cx: calc(50% + 10% * var(--vx-radius) * cos(var(--vx-q)));
+  --vx-cy: calc(50% + 9% * var(--vx-rise) * sin(var(--vx-q) + var(--vx-t)));
+  --vx-dx: calc(50% + 33% * var(--vx-radius) * cos(var(--vx-q) + 26deg));
+  --vx-ex: calc(50% - 29% * var(--vx-radius) * cos(var(--vx-q) - 16deg));
+  --vx-dy: calc(34% + 17% * var(--vx-rise) * sin(var(--vx-q)));
+  --vx-ey: calc(68% - 17% * var(--vx-rise) * sin(var(--vx-q) + 46deg));
+  --vx-lens: calc(22% + 8% * var(--vx-m) + 7% * var(--vx-kick));
+  --vx-field:
+    radial-gradient(ellipse var(--vx-lens) 15% at var(--vx-dx) var(--vx-dy), color-mix(in srgb, var(--as-d) calc(33% + 13% * var(--vx-kick)), transparent), transparent 95%),
+    radial-gradient(ellipse 17% var(--vx-lens) at var(--vx-ex) var(--vx-ey), color-mix(in srgb, var(--as-e) calc(32% - 14% * var(--vx-kick)), transparent), transparent 93%),
+    radial-gradient(ellipse 38% 38% at var(--as-x) var(--as-y), color-mix(in srgb, var(--as-b) 52%, transparent), transparent 94%),
+    radial-gradient(ellipse 37% 40% at var(--vx-u) var(--vx-v), color-mix(in srgb, var(--as-c) 50%, transparent), transparent 94%),
+    radial-gradient(ellipse 40% 33% at var(--vx-cx) var(--vx-cy), color-mix(in srgb, var(--as-a) 43%, transparent), transparent 94%);
+}
+[data-workspace-area="conversation"]::before {
+  background: var(--vx-field) !important;
+  opacity: calc((.54 - .22 * var(--vx-m) + .05 * var(--vx-kick)) * var(--vx-dim)) !important;
+}
+[data-workspace-area="conversation"]::after {
+  --vx-bayer8: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Crect x='0' y='0' width='1' height='1' fill='%23020202'/%3E%3Crect x='1' y='0' width='1' height='1' fill='%23828282'/%3E%3Crect x='2' y='0' width='1' height='1' fill='%23222222'/%3E%3Crect x='3' y='0' width='1' height='1' fill='%23a2a2a2'/%3E%3Crect x='4' y='0' width='1' height='1' fill='%230a0a0a'/%3E%3Crect x='5' y='0' width='1' height='1' fill='%238a8a8a'/%3E%3Crect x='6' y='0' width='1' height='1' fill='%232a2a2a'/%3E%3Crect x='7' y='0' width='1' height='1' fill='%23aaaaaa'/%3E%3Crect x='0' y='1' width='1' height='1' fill='%23c2c2c2'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23424242'/%3E%3Crect x='2' y='1' width='1' height='1' fill='%23e2e2e2'/%3E%3Crect x='3' y='1' width='1' height='1' fill='%23626262'/%3E%3Crect x='4' y='1' width='1' height='1' fill='%23cacaca'/%3E%3Crect x='5' y='1' width='1' height='1' fill='%234a4a4a'/%3E%3Crect x='6' y='1' width='1' height='1' fill='%23eaeaea'/%3E%3Crect x='7' y='1' width='1' height='1' fill='%236a6a6a'/%3E%3Crect x='0' y='2' width='1' height='1' fill='%23323232'/%3E%3Crect x='1' y='2' width='1' height='1' fill='%23b2b2b2'/%3E%3Crect x='2' y='2' width='1' height='1' fill='%23121212'/%3E%3Crect x='3' y='2' width='1' height='1' fill='%23929292'/%3E%3Crect x='4' y='2' width='1' height='1' fill='%233a3a3a'/%3E%3Crect x='5' y='2' width='1' height='1' fill='%23bababa'/%3E%3Crect x='6' y='2' width='1' height='1' fill='%231a1a1a'/%3E%3Crect x='7' y='2' width='1' height='1' fill='%239a9a9a'/%3E%3Crect x='0' y='3' width='1' height='1' fill='%23f2f2f2'/%3E%3Crect x='1' y='3' width='1' height='1' fill='%23727272'/%3E%3Crect x='2' y='3' width='1' height='1' fill='%23d2d2d2'/%3E%3Crect x='3' y='3' width='1' height='1' fill='%23525252'/%3E%3Crect x='4' y='3' width='1' height='1' fill='%23fafafa'/%3E%3Crect x='5' y='3' width='1' height='1' fill='%237a7a7a'/%3E%3Crect x='6' y='3' width='1' height='1' fill='%23dadada'/%3E%3Crect x='7' y='3' width='1' height='1' fill='%235a5a5a'/%3E%3Crect x='0' y='4' width='1' height='1' fill='%230e0e0e'/%3E%3Crect x='1' y='4' width='1' height='1' fill='%238e8e8e'/%3E%3Crect x='2' y='4' width='1' height='1' fill='%232e2e2e'/%3E%3Crect x='3' y='4' width='1' height='1' fill='%23aeaeae'/%3E%3Crect x='4' y='4' width='1' height='1' fill='%23060606'/%3E%3Crect x='5' y='4' width='1' height='1' fill='%23868686'/%3E%3Crect x='6' y='4' width='1' height='1' fill='%23262626'/%3E%3Crect x='7' y='4' width='1' height='1' fill='%23a6a6a6'/%3E%3Crect x='0' y='5' width='1' height='1' fill='%23cecece'/%3E%3Crect x='1' y='5' width='1' height='1' fill='%234e4e4e'/%3E%3Crect x='2' y='5' width='1' height='1' fill='%23eeeeee'/%3E%3Crect x='3' y='5' width='1' height='1' fill='%236e6e6e'/%3E%3Crect x='4' y='5' width='1' height='1' fill='%23c6c6c6'/%3E%3Crect x='5' y='5' width='1' height='1' fill='%23464646'/%3E%3Crect x='6' y='5' width='1' height='1' fill='%23e6e6e6'/%3E%3Crect x='7' y='5' width='1' height='1' fill='%23666666'/%3E%3Crect x='0' y='6' width='1' height='1' fill='%233e3e3e'/%3E%3Crect x='1' y='6' width='1' height='1' fill='%23bebebe'/%3E%3Crect x='2' y='6' width='1' height='1' fill='%231e1e1e'/%3E%3Crect x='3' y='6' width='1' height='1' fill='%239e9e9e'/%3E%3Crect x='4' y='6' width='1' height='1' fill='%23363636'/%3E%3Crect x='5' y='6' width='1' height='1' fill='%23b6b6b6'/%3E%3Crect x='6' y='6' width='1' height='1' fill='%23161616'/%3E%3Crect x='7' y='6' width='1' height='1' fill='%23969696'/%3E%3Crect x='0' y='7' width='1' height='1' fill='%23fefefe'/%3E%3Crect x='1' y='7' width='1' height='1' fill='%237e7e7e'/%3E%3Crect x='2' y='7' width='1' height='1' fill='%23dedede'/%3E%3Crect x='3' y='7' width='1' height='1' fill='%235e5e5e'/%3E%3Crect x='4' y='7' width='1' height='1' fill='%23f6f6f6'/%3E%3Crect x='5' y='7' width='1' height='1' fill='%23767676'/%3E%3Crect x='6' y='7' width='1' height='1' fill='%23d6d6d6'/%3E%3Crect x='7' y='7' width='1' height='1' fill='%23565656'/%3E%3C/svg%3E");
+  --vx-front: calc(-22% + 120% * var(--vx-m) + 8% * var(--vx-kick));
+  --vx-window: radial-gradient(ellipse 70% 66% at var(--vx-cx) var(--vx-cy),
+    rgb(0 0 0 / 78%) calc(var(--vx-front) - 53%), #000 calc(var(--vx-front) - 20%),
+    transparent calc(var(--vx-front) + 24%));
+  background-color: var(--app-theme-canvas, oklch(.217787 0 0)) !important;
+  background-image: var(--vx-bayer8), var(--vx-field) !important;
+  background-size: 12px 12px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100% !important;
+  background-blend-mode: overlay, normal, normal, normal, normal, normal !important;
+  filter: contrast(calc(1.75 + 3.25 * var(--vx-m) + .86 * var(--vx-kick))) brightness(calc(.94 - .09 * var(--vx-m))) !important;
+  -webkit-mask-image: var(--vx-window) !important;
+  mask-image: var(--vx-window) !important;
+  mix-blend-mode: screen !important;
+  opacity: calc(var(--vx-m) * .72 * var(--vx-dim)) !important;
+}
+
+/* Full 模式：有对话消息时背景自动柔和压暗，不干扰阅读；工作中略回升保持联动感 */
+[data-chat-canvas]:where(:has(.messages-timeline-scroll, [data-timeline-row-kind="message"], [data-message-role])) [data-workspace-area="conversation"]::before,
+[data-chat-canvas]:where(:has(.messages-timeline-scroll, [data-timeline-row-kind="message"], [data-message-role])) [data-workspace-area="conversation"]::after {
+  --vx-dim: .34;
+}
+[data-chat-canvas]:where(:has(.messages-timeline-scroll, [data-timeline-row-kind="message"], [data-message-role]):has([data-timeline-row-kind="working"], [data-timeline-row-kind="work-live"], [data-chat-composer-transition-actions] button[type="button"]:enabled svg[viewBox="0 0 12 12"] rect[width="8"][height="8"], [data-chat-composer-transition-actions] button[type="submit"][aria-busy="true"])) [data-workspace-area="conversation"]::before,
+[data-chat-canvas]:where(:has(.messages-timeline-scroll, [data-timeline-row-kind="message"], [data-message-role]):has([data-timeline-row-kind="working"], [data-timeline-row-kind="work-live"], [data-chat-composer-transition-actions] button[type="button"]:enabled svg[viewBox="0 0 12 12"] rect[width="8"][height="8"], [data-chat-composer-transition-actions] button[type="submit"][aria-busy="true"])) [data-workspace-area="conversation"]::after {
+  --vx-dim: .5;
+}
+:where(:root:not(.dark)) [data-workspace-area="conversation"]::before,
+:where(:root:not(.dark)) [data-workspace-area="conversation"]::after {
+  content: none !important;
+  display: none !important;
+}
+
+/* =====================================================================
+   3. 输入框 50% 毛玻璃、透明上下文条与状态强度
+   ===================================================================== */
+[data-slot="composer-shell"]:where(:has([data-chat-composer-form])) {
+  --glass-opacity: 50% !important;
+}
+[data-slot="composer-host"]:where(:has([data-chat-composer-form])) > div {
+  background: transparent !important;
+}
+[data-slot="composer-context-strip"] {
+  background: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+:where(:root.dark) [data-chat-canvas]:where(:has(.messages-timeline-scroll, [data-timeline-row-kind="message"], [data-message-role])) [data-slot="composer-context-strip"] {
+  text-shadow: 0 1px 6px rgb(0 0 0 / 75%);
+}
+
+[data-slot="composer-host"]:where(:has([data-chat-composer-form])) {
+  --as-power: .075;
+  --as-gain: 1;
+  --as-event: none;
+  --as-rim-event: none;
+  box-shadow: none !important;
+  transition: --vx-a .48s ease, --vx-b .48s ease, --vx-c .48s ease, --vx-d .48s ease, --vx-e .48s ease, --vx-beat .48s ease, --as-power .42s ease !important;
+}
+:where(:root:not(.dark)) [data-slot="composer-host"]:where(:has([data-chat-composer-form])) {
+  --as-gain: .84;
+}
+[data-slot="composer-host"]:where(:has([data-chat-composer-form])):where(:focus-within) {
+  --as-power: .88;
+}
+[data-slot="composer-host"]:where(:has([data-chat-composer-form])):where(:has([data-chat-composer-transition-actions] button[type="submit"]:enabled)) {
+  --as-power: .92;
+}
+[data-slot="composer-host"]:where(:has([data-chat-composer-form])):where(:focus-within:has(.composer-tiptap:not([data-idle-caret])):has([data-chat-composer-transition-actions] button[type="submit"]:enabled)) {
+  --as-power: 1;
+}
+:where([data-chat-canvas]:has([data-timeline-row-kind="working"],[data-timeline-row-kind="work-live"])) [data-slot="composer-host"]:where(:has([data-chat-composer-form])),
+[data-slot="composer-host"]:where(:has([data-chat-composer-form])):where(:has([data-chat-composer-transition-actions] button[type="button"]:enabled svg[viewBox="0 0 12 12"] rect[width="8"][height="8"],[data-chat-composer-transition-actions] button[type="submit"][aria-busy="true"])) {
+  --as-power: 1;
+}
+[data-slot="composer-host"]:where(:has([data-chat-composer-form])):where(:has([data-chat-composer-transition-actions] button[type="submit"]:enabled :is(svg.lucide-corner-up-right,svg.lucide-list-plus))) {
+  --as-power: 1;
+}
+[data-slot="composer-host"]:where(:has([data-chat-composer-form])):where(:has([data-chat-composer-transition-actions] button[type="button"] svg.lucide-play)) {
+  --as-power: .88;
+}
+[data-slot="composer-host"]:where(:has([data-chat-composer-form])):where(:has([data-chat-composer-transition-actions] button[type="button"]:disabled svg[viewBox="0 0 12 12"] rect[width="8"][height="8"])) {
+  --as-power: .96;
+  transition-duration: .2s !important;
+}
+
+/* 双层透明留白给静态模糊核，遮罩挖去文字区，contain 防止样式/布局波及邻居 */
+[data-slot="composer-host"]:where(:has([data-chat-composer-form]))::after,
+[data-slot="composer-host"]:where(:has([data-chat-composer-form])) > div::after {
+  content: "" !important;
+  display: block !important;
+  position: absolute !important;
+  z-index: -1 !important;
+  pointer-events: none !important;
+  box-sizing: border-box !important;
+  contain: layout style !important;
+  background-origin: padding-box !important;
+  background-clip: padding-box !important;
+  box-shadow: none !important;
+  -webkit-mask: linear-gradient(#000 0 0) border-box, linear-gradient(#000 0 0) content-box !important;
+  -webkit-mask-composite: xor !important;
+  mask: linear-gradient(#000 0 0) border-box, linear-gradient(#000 0 0) content-box !important;
+  mask-composite: exclude !important;
+
+  --halo-event:
+    radial-gradient(ellipse 14% 78% at var(--as-wave) 100%, rgb(255 255 255 / var(--as-flash)), color-mix(in srgb, var(--as-a) calc(var(--as-flash) * 95%), transparent) 40%, transparent 82%),
+    radial-gradient(ellipse 28% 95% at calc(var(--as-wave) + 9%) 100%, color-mix(in srgb, var(--as-b) calc(var(--as-flash) * 90%), transparent), transparent 82%);
+}
+[data-slot="composer-host"]:where(:has([data-chat-composer-form]))::after {
+  inset: -42px !important;
+  border: 34px solid transparent !important;
+  padding: 8px !important;
+  border-radius: 58px !important;
+}
+[data-slot="composer-host"]:where(:has([data-chat-composer-form])) > div::after {
+  inset: -30px !important;
+  border: 24px solid transparent !important;
+  padding: 6px !important;
+  border-radius: 46px !important;
+}
+
+/* 星潮 III · 双层反向周圈流光（叶子伪元素独立时钟 + 固定高斯核，零时间线重算） */
+[data-slot="composer-host"]:where(:has([data-chat-composer-form]))::after,
+[data-slot="composer-host"]:where(:has([data-chat-composer-form])) > div::after {
+  --vx-blue: calc(32% + 27% * sin(var(--vx-t)) + 5% * cos(var(--vx-q)));
+  --vx-rose: calc(29% + 24% * cos(var(--vx-t)) + 5% * sin(var(--vx-p)));
+  --as-b: color-mix(in oklab, var(--vx-d) var(--vx-blue), var(--vx-b));
+  --as-c: color-mix(in oklab, var(--vx-e) var(--vx-rose), var(--vx-c));
+  --as-a: color-mix(in oklab, var(--vx-a) 68%, color-mix(in oklab, var(--vx-b) calc(50% + 47% * sin(var(--vx-q))), var(--vx-c)));
+  --as-d: color-mix(in oklab, var(--vx-d) 74%, var(--as-a));
+  --as-e: color-mix(in oklab, var(--vx-e) 77%, var(--as-c));
+  --vx-kick: calc(var(--vx-beat) * (var(--vx-echo) - .45));
+  --ah-x: clamp(-1, (0.25 - abs(mod(var(--ah-turn) + .05, 1) - .5)) * 5, 1);
+  --ah-y: clamp(-1, (0.25 - abs(mod(var(--ah-turn) - .20, 1) - .5)) * 20, 1);
+  --ah-left: calc(50% + 49% * var(--ah-x));
+  --ah-top: calc(50% + 48% * var(--ah-y));
+  --ah-right: calc(100% - var(--ah-left));
+  --ah-bottom: calc(100% - var(--ah-top));
+  --ah-width: calc(var(--ah-size) * (1 - .54 * pow(abs(var(--ah-x)), 8)) * (.68 + .32 * var(--vx-grip)));
+  --ah-pulse: calc(1 + .16 * var(--vx-kick));
+  animation:
+    vx-orbit 13.7s -11.3s linear infinite,
+    vx-current 8.4s -.56s linear infinite,
+    vx-spectrum 19.3s -5.1s linear infinite,
+    vx-breath 3.13s -1.15s ease-in-out infinite,
+    ah-rest 24s linear infinite,
+    ah-ready 19.2s linear infinite,
+    ah-text 24s linear infinite,
+    ah-live 10s linear infinite,
+    var(--leaf-event, none) !important;
+  animation-play-state:
+    var(--ah-clock), var(--ah-clock), var(--ah-clock), var(--ah-clock),
+    var(--ah-clock), var(--ah-input), var(--ah-draft), var(--ah-stream), var(--ah-clock) !important;
+}
+
+/* 外层逆流，固定 14px 模糊核，呼吸感由透明度与双峰位移平滑呈现 */
+[data-slot="composer-host"]:where(:has([data-chat-composer-form]))::after {
+  --ah-turn: calc(.325 - var(--ah-rest) - var(--ah-ready) - var(--ah-text) - var(--ah-live));
+  --ah-size: 34%;
+  --leaf-event: var(--as-event, none);
+  filter: blur(14px) brightness(1.18) !important;
+  background-image:
+    radial-gradient(ellipse var(--ah-width) 84% at var(--ah-left) var(--ah-top), var(--as-d), transparent 100%),
+    radial-gradient(ellipse var(--ah-width) 84% at var(--ah-right) var(--ah-bottom), var(--as-e), transparent 100%),
+    linear-gradient(color-mix(in srgb, var(--as-a) 18%, transparent) 0 100%) !important;
+  opacity: calc(var(--as-power) * var(--as-gain) * (.76 + var(--vx-m) * .22)) !important;
+}
+
+/* 近层顺流，固定 5.5px 模糊核，发送彗星平滑传导 */
+[data-slot="composer-host"]:where(:has([data-chat-composer-form])) > div::after {
+  --ah-turn: calc(.11 + 2 * (var(--ah-rest) + var(--ah-ready)) + var(--ah-text) + var(--ah-live));
+  --ah-size: 21%;
+  --leaf-event: var(--as-rim-event, none);
+  filter: blur(5.5px) brightness(1.2) !important;
+  background-image:
+    var(--halo-event),
+    radial-gradient(ellipse var(--ah-width) 66% at var(--ah-left) var(--ah-top), color-mix(in srgb, var(--as-b) 62%, white), var(--as-b) 34%, color-mix(in srgb, var(--as-b) 42%, transparent) 66%, transparent 100%),
+    radial-gradient(ellipse var(--ah-width) 68% at var(--ah-right) var(--ah-bottom), color-mix(in srgb, var(--as-c) 78%, white), var(--as-c) 34%, color-mix(in srgb, var(--as-c) 40%, transparent) 68%, transparent 100%) !important;
+  opacity: calc((.92 + .08 * var(--vx-m)) * var(--ah-pulse) * var(--as-power) * var(--as-gain)) !important;
+}
+
+/* 工作中与提交中：底部能量波由右向左传导并平滑衔接呼吸 */
+[data-slot="composer-host"]:where(:has([data-chat-composer-form])):where(:has([data-chat-composer-transition-actions] button[type="submit"][aria-busy="true"],[data-chat-composer-transition-actions] button[type="button"]:enabled svg[viewBox="0 0 12 12"] rect[width="8"][height="8"])) {
+  --as-rim-event: as-relay 1.15s cubic-bezier(.18,.68,.28,1) both;
+}
+@keyframes as-relay {
+  0% { --as-wave: 94%; --as-flash: 0; }
+  10% { --as-wave: 92%; --as-flash: 1; }
+  76% { --as-flash: .95; }
+  100% { --as-wave: 2%; --as-flash: 0; }
+}
+[data-slot="composer-host"]:where(:has([data-chat-composer-form])):where(:has([data-chat-composer-transition-actions] button[type="button"]:disabled svg[viewBox="0 0 12 12"] rect[width="8"][height="8"])) {
+  --as-event: vx-fold .65s ease-out both;
+  --as-rim-event: as-brake-rim .62s ease-out both;
+}
+@keyframes as-brake-rim {
+  0% { --as-wave: 52%; --as-flash: 0; }
+  30% { --as-wave: 66%; --as-flash: .85; }
+  100% { --as-wave: 92%; --as-flash: 0; }
+}
+
+/* =====================================================================
+   4. 发送键 & 停止键纯 GPU 合成动效（100% transform + opacity 合成线程运行）
+      - 静态 conic-gradient 光栅化一次，靠 GPU transform: rotate() 丝滑旋转，主线程繁忙也绝不掉帧；
+      - 去除关键帧内的 box-shadow / filter: brightness / drop-shadow / blur 重绘；
+      - 顺应 T3 真实 DOM 切换（aria-busy 瞬间已换加载图标且很快挂载 Stop 键），避免动画腰斩打架。
+   ===================================================================== */
+@keyframes as-ring-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes as-ring-spin-rev {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+[data-chat-composer-transition-actions] span:where(:has(> button[type="submit"])),
+[data-chat-composer-transition-actions] button[type="submit"],
+[data-chat-composer-transition-actions] button[type="button"]:where(:has(svg[viewBox="0 0 12 12"] rect[width="8"][height="8"])) {
+  position: relative;
+}
+[data-chat-composer-transition-actions] button[type="submit"]:where(:enabled,[aria-busy="true"]) {
+  opacity: 1 !important;
+  box-shadow: inset 0 1px 1.5px rgb(255 255 255 / 22%), inset 0 -2px 4px rgb(0 0 0 / 28%), 0 0 14px color-mix(in srgb, var(--vx-b) 44%, transparent) !important;
+  will-change: transform;
+  transition: transform .18s cubic-bezier(.2,.8,.25,1) !important;
+}
+[data-chat-composer-transition-actions] button[type="button"]:where(:has(svg[viewBox="0 0 12 12"] rect[width="8"][height="8"])) {
+  box-shadow: inset 0 1px 1.5px rgb(255 255 255 / 26%), 0 0 16px color-mix(in srgb, var(--vx-a) 45%, transparent) !important;
+  will-change: transform;
+  transition: transform .18s cubic-bezier(.2,.8,.25,1) !important;
+}
+[data-chat-composer-transition-actions] button[type="submit"]:where(:enabled) {
+  animation: as-wake .38s cubic-bezier(.2,.8,.25,1);
+}
+@keyframes as-wake {
+  0% { transform: scale(.80); }
+  55% { transform: scale(1.07); }
+  100% { transform: scale(1); }
+}
+[data-chat-composer-transition-actions] button[type="submit"] > svg {
+  position: relative;
+  will-change: transform;
+  transition: transform .18s cubic-bezier(.2,.8,.25,1);
+}
+[data-chat-composer-transition-actions] button[type="submit"]:where(:enabled):hover {
+  transform: scale(1.06);
+}
+[data-chat-composer-transition-actions] button[type="submit"]:where(:enabled):hover > svg {
+  transform: translateY(-2px);
+}
+[data-chat-composer-transition-actions] button[type="submit"]:where(:enabled):active {
+  transform: scale(.86);
+  transition-duration: .08s !important;
+}
+[data-chat-composer-transition-actions] button[type="submit"]:where(:enabled):active > svg {
+  transform: translateY(2.5px);
+}
+
+/* 外圈双光弧与扩散波：纯 GPU 合成层，零主线程渐变/模糊重绘 */
+[data-chat-composer-transition-actions] span:where(:has(> button[type="submit"]))::before,
+[data-chat-composer-transition-actions] span:where(:has(> button[type="submit"]))::after,
+[data-chat-composer-transition-actions] button[type="submit"]::before,
+[data-chat-composer-transition-actions] button[type="button"]:where(:has(svg[viewBox="0 0 12 12"] rect[width="8"][height="8"]))::before,
+[data-chat-composer-transition-actions] button[type="button"]:where(:has(svg[viewBox="0 0 12 12"] rect[width="8"][height="8"]))::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  pointer-events: none;
+  border-radius: 50%;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+[data-chat-composer-transition-actions] span:where(:has(> button[type="submit"]))::before,
+[data-chat-composer-transition-actions] button[type="button"]:where(:has(svg[viewBox="0 0 12 12"] rect[width="8"][height="8"]))::before {
+  background: conic-gradient(from 0deg,
+    transparent 4%, var(--vx-b) 18%, var(--vx-d) 22%, #fff 24%, transparent 26% 54%,
+    var(--vx-c) 68%, var(--vx-e) 72%, #fff 74%, transparent 76%);
+  -webkit-mask: radial-gradient(closest-side, transparent 84%, #000 88% 95%, transparent 100%);
+  mask: radial-gradient(closest-side, transparent 84%, #000 88% 95%, transparent 100%);
+}
+[data-chat-composer-transition-actions] span:where(:has(> button[type="submit"])):where(:has(> button:enabled))::before {
+  opacity: .74;
+  animation: as-ring-spin 4.4s linear infinite;
+  transition: scale .22s ease-out, opacity .2s ease-out;
+}
+[data-chat-composer-transition-actions] span:where(:has(> button[type="submit"])):where(:has(> button:enabled:hover))::before {
+  opacity: 1;
+  scale: 1.12;
+  animation-duration: 2.2s;
+}
+[data-chat-composer-transition-actions] span:where(:has(> button[type="submit"])):where(:has(> button:enabled:active))::before {
+  scale: .84;
+}
+[data-chat-composer-transition-actions] span:where(:has(> button[type="submit"])):where(:has(> button[aria-busy="true"]))::before {
+  animation: as-flare .34s cubic-bezier(.16,.84,.3,1) both, as-ring-spin 1.1s linear infinite;
+}
+@keyframes as-flare {
+  0% { scale: .90; opacity: 1; }
+  55% { scale: 1.55; opacity: .92; }
+  100% { scale: 2.05; opacity: 0; }
+}
+
+/* 按钮表面高光扫掠（仅 transform + opacity） */
+[data-chat-composer-transition-actions] button[type="submit"]::before {
+  inset: 0;
+  background: linear-gradient(115deg, transparent 28%, rgb(255 255 255 / 52%) 50%, transparent 72%);
+}
+[data-chat-composer-transition-actions] button[type="submit"]:where(:enabled)::before {
+  animation: as-polish .68s ease-out;
+}
+[data-chat-composer-transition-actions] button[type="submit"]:where(:enabled:hover)::before {
+  animation: as-glint 1.8s ease-in-out infinite;
+}
+@keyframes as-polish { from { opacity: 1; transform: translateX(-110%); } to { opacity: 0; transform: translateX(110%); } }
+@keyframes as-glint { 0% { opacity: 0; transform: translateX(-110%); } 28% { opacity: .9; } 60%, 100% { opacity: 0; transform: translateX(110%); } }
+
+/* 提交瞬间：干脆弹性脉冲，不与 T3 原生加载图标自转/卸载打架 */
+[data-chat-composer-transition-actions] button[type="submit"]:where([aria-busy="true"]) {
+  animation: as-ignite .28s cubic-bezier(.2,.8,.25,1) both;
+}
+@keyframes as-ignite {
+  0% { transform: scale(.88); }
+  55% { transform: scale(1.10); }
+  100% { transform: scale(1); }
+}
+
+/* 柔边光波扩散（用柔边渐变色标替代 filter: blur(1.2px)，零滤镜开销） */
+[data-chat-composer-transition-actions] span:where(:has(> button[type="submit"]))::after,
+[data-chat-composer-transition-actions] button[type="button"]:where(:has(svg[viewBox="0 0 12 12"] rect[width="8"][height="8"]))::after {
+  background: radial-gradient(circle,
+    transparent 38%,
+    color-mix(in srgb, var(--vx-a) 72%, white) 52%,
+    rgb(255 255 255 / 92%) 59%,
+    color-mix(in srgb, var(--vx-b) 52%, transparent) 71%,
+    transparent 86%);
+}
+[data-chat-composer-transition-actions] span:where(:has(> button[type="submit"])):where(:has(> button[aria-busy="true"]))::after {
+  animation: as-burst .36s cubic-bezier(.16,.78,.28,1) both;
+}
+@keyframes as-burst {
+  0% { transform: scale(.55); opacity: 0; }
+  22% { opacity: .95; }
+  100% { transform: scale(2.45); opacity: 0; }
+}
+
+/* 停止键挂载落位：光波绽放 + 双弧反旋捕获 + 方块利落旋入（全程 60fps GPU 合成） */
+[data-chat-composer-transition-actions] button[type="button"]:where(:has(svg[viewBox="0 0 12 12"] rect[width="8"][height="8"])):where(:enabled)::after {
+  animation: as-burst .60s cubic-bezier(.16,.78,.28,1) both;
+}
+[data-chat-composer-transition-actions] button[type="button"]:where(:has(svg[viewBox="0 0 12 12"] rect[width="8"][height="8"])):where(:enabled)::before {
+  opacity: .94;
+  animation: as-catch .54s cubic-bezier(.18,.82,.26,1), as-ring-spin-rev 2.8s linear infinite;
+}
+@keyframes as-catch {
+  0% { scale: 1.65; opacity: 0; }
+  42% { scale: .93; opacity: 1; }
+  74% { scale: 1.06; }
+  100% { scale: 1; opacity: .94; }
+}
+[data-chat-composer-transition-actions] button[type="button"]:where(:has(svg[viewBox="0 0 12 12"] rect[width="8"][height="8"])):where(:enabled) > svg {
+  will-change: transform, opacity;
+  animation: as-dock .48s cubic-bezier(.18,.8,.24,1) both;
+}
+@keyframes as-dock {
+  0% { opacity: 0; transform: translateY(6px) rotate(-55deg) scale(.32); }
+  58% { opacity: 1; transform: translateY(-1px) rotate(6deg) scale(1.14); }
+  100% { opacity: 1; transform: translateY(0) rotate(0deg) scale(1); }
+}
+
+/* 停止制动：光弧内旋收拢 + 方块微收（纯 GPU） */
+[data-chat-composer-transition-actions] button[type="button"]:where(:has(svg[viewBox="0 0 12 12"] rect[width="8"][height="8"])):where(:disabled)::before {
+  animation: as-fold .46s ease-out both, as-ring-spin-rev 1.4s linear infinite;
+}
+@keyframes as-fold {
+  0% { opacity: 1; scale: 1; }
+  100% { opacity: 0; scale: .48; }
+}
+[data-chat-composer-transition-actions] button[type="button"]:where(:has(svg[viewBox="0 0 12 12"] rect[width="8"][height="8"])):where(:disabled) > svg {
+  will-change: transform;
+  animation: as-settle .40s ease-out both;
+}
+@keyframes as-settle {
+  40% { transform: scale(.64) rotate(12deg); }
+  100% { transform: scale(.86) rotate(0deg); }
+}
+
+/* =====================================================================
+   8. 左侧对话轮次导航 · 薄绡暗梅微提示（100% 对话框同源色板，轮次越多越暖越偏柔珊瑚玫）
+      - 静息暗梅紫 #a676ef / 柔靛 #8070ef → 兰花紫 #c078d6 → 静息雾玫粉 #ef8faf
+        → 待继续暖霞粉 #f98983 → 停止态柔珊瑚玫（#ff4c64 混入暖霞/雾玫调柔，绝不刺眼）；
+      - 1–36 轮取消单格发光投影，平时轻隐，仅悬停展开与当前阅读位点亮细丝高光核；
+      - 38+ 轮在末梢开启极轻纯合成层柔呼吸，长对话零样式重算开销；
+      - 计数基于实际可见 [data-minimap-strip] 刻度，超长对话折叠时单格可对应多轮。
+   ===================================================================== */
+div:where(:has(> [data-minimap-strip])) {
+  --am-start: #a676ef;
+  --am-mid: #8070ef;
+  --am-return: #a676ef;
+  --am-veil: .10;
+  --am-light: 28%;
+  --am-offset: 2.5px;
+}
+
+[data-minimap-strip] {
+  --am-pigment: color-mix(in oklch, var(--am-start), var(--am-mid) var(--am-t));
+  --am-alpha: var(--am-light);
+  --am-ink: var(--am-pigment);
+  --am-core: color-mix(in oklab, var(--am-ink) 64%, white);
+  --am-spec: color-mix(in oklab, var(--am-ink) 22%, white);
+  --am-halo: color-mix(in srgb, var(--am-ink) 56%, transparent);
+  background-color: color-mix(in srgb, var(--am-ink) var(--am-alpha), transparent) !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  transition-property: transform, scale, background-color, box-shadow !important;
+}
+[data-minimap-strip]:nth-child(n+11 of [data-minimap-strip]) {
+  --am-pigment: color-mix(in oklch, var(--am-mid), var(--am-return) var(--am-t));
+  --am-alpha: calc(var(--am-light) + 4%);
+}
+[data-minimap-strip]:nth-child(n+21 of [data-minimap-strip]) {
+  --am-pigment: color-mix(in oklch, var(--am-return), #c078d6 var(--am-t));
+  --am-alpha: 38%;
+}
+[data-minimap-strip]:nth-child(n+27 of [data-minimap-strip]) {
+  --am-pigment: color-mix(in oklch, #c078d6, #ef8faf var(--am-t));
+  --am-alpha: 45%;
+}
+[data-minimap-strip]:nth-child(n+34 of [data-minimap-strip]) {
+  --am-pigment: color-mix(in oklch, #ef8faf, #f98983 var(--am-t));
+  --am-alpha: 53%;
+}
+[data-minimap-strip]:nth-child(n+38 of [data-minimap-strip]) {
+  --am-pigment: color-mix(in oklch, #f98983, color-mix(in oklch, #ff4c64 46%, #f98983) var(--am-t));
+  --am-alpha: 61%;
+  box-shadow: 0 0 4px color-mix(in srgb, var(--am-ink) 16%, transparent) !important;
+}
+[data-minimap-strip]:nth-child(n+43 of [data-minimap-strip]) {
+  --am-pigment: color-mix(in oklch, color-mix(in oklch, #ff4c64 46%, #f98983), color-mix(in oklch, #ff4c64 58%, #ef8faf) var(--am-t));
+  --am-alpha: 66%;
+  box-shadow: 0 0 5px color-mix(in srgb, var(--am-ink) 20%, transparent) !important;
+}
+
+[data-minimap-strip]:nth-child(1 of [data-minimap-strip]) { --am-t: 0%; }
+[data-minimap-strip]:nth-child(2 of [data-minimap-strip]) { --am-t: 11%; }
+[data-minimap-strip]:nth-child(3 of [data-minimap-strip]) { --am-t: 22%; }
+[data-minimap-strip]:nth-child(4 of [data-minimap-strip]) { --am-t: 33%; }
+[data-minimap-strip]:nth-child(5 of [data-minimap-strip]) { --am-t: 44%; }
+[data-minimap-strip]:nth-child(6 of [data-minimap-strip]) { --am-t: 56%; }
+[data-minimap-strip]:nth-child(7 of [data-minimap-strip]) { --am-t: 67%; }
+[data-minimap-strip]:nth-child(8 of [data-minimap-strip]) { --am-t: 78%; }
+[data-minimap-strip]:nth-child(9 of [data-minimap-strip]) { --am-t: 89%; }
+[data-minimap-strip]:nth-child(10 of [data-minimap-strip]) { --am-t: 100%; }
+[data-minimap-strip]:nth-child(11 of [data-minimap-strip]) { --am-t: 10%; }
+[data-minimap-strip]:nth-child(12 of [data-minimap-strip]) { --am-t: 20%; }
+[data-minimap-strip]:nth-child(13 of [data-minimap-strip]) { --am-t: 30%; }
+[data-minimap-strip]:nth-child(14 of [data-minimap-strip]) { --am-t: 40%; }
+[data-minimap-strip]:nth-child(15 of [data-minimap-strip]) { --am-t: 50%; }
+[data-minimap-strip]:nth-child(16 of [data-minimap-strip]) { --am-t: 60%; }
+[data-minimap-strip]:nth-child(17 of [data-minimap-strip]) { --am-t: 70%; }
+[data-minimap-strip]:nth-child(18 of [data-minimap-strip]) { --am-t: 80%; }
+[data-minimap-strip]:nth-child(19 of [data-minimap-strip]) { --am-t: 90%; }
+[data-minimap-strip]:nth-child(20 of [data-minimap-strip]) { --am-t: 100%; }
+[data-minimap-strip]:nth-child(21 of [data-minimap-strip]) { --am-t: 17%; }
+[data-minimap-strip]:nth-child(22 of [data-minimap-strip]) { --am-t: 33%; }
+[data-minimap-strip]:nth-child(23 of [data-minimap-strip]) { --am-t: 50%; }
+[data-minimap-strip]:nth-child(24 of [data-minimap-strip]) { --am-t: 67%; }
+[data-minimap-strip]:nth-child(25 of [data-minimap-strip]) { --am-t: 83%; }
+[data-minimap-strip]:nth-child(26 of [data-minimap-strip]) { --am-t: 100%; }
+[data-minimap-strip]:nth-child(27 of [data-minimap-strip]) { --am-t: 14%; }
+[data-minimap-strip]:nth-child(28 of [data-minimap-strip]) { --am-t: 29%; }
+[data-minimap-strip]:nth-child(29 of [data-minimap-strip]) { --am-t: 43%; }
+[data-minimap-strip]:nth-child(30 of [data-minimap-strip]) { --am-t: 57%; }
+[data-minimap-strip]:nth-child(31 of [data-minimap-strip]) { --am-t: 71%; }
+[data-minimap-strip]:nth-child(32 of [data-minimap-strip]) { --am-t: 86%; }
+[data-minimap-strip]:nth-child(33 of [data-minimap-strip]) { --am-t: 100%; }
+[data-minimap-strip]:nth-child(34 of [data-minimap-strip]) { --am-t: 25%; }
+[data-minimap-strip]:nth-child(35 of [data-minimap-strip]) { --am-t: 50%; }
+[data-minimap-strip]:nth-child(36 of [data-minimap-strip]) { --am-t: 75%; }
+[data-minimap-strip]:nth-child(37 of [data-minimap-strip]) { --am-t: 100%; }
+[data-minimap-strip]:nth-child(38 of [data-minimap-strip]) { --am-t: 20%; }
+[data-minimap-strip]:nth-child(39 of [data-minimap-strip]) { --am-t: 40%; }
+[data-minimap-strip]:nth-child(40 of [data-minimap-strip]) { --am-t: 60%; }
+[data-minimap-strip]:nth-child(41 of [data-minimap-strip]) { --am-t: 80%; }
+[data-minimap-strip]:nth-child(42 of [data-minimap-strip]) { --am-t: 100%; }
+[data-minimap-strip]:nth-child(43 of [data-minimap-strip]) { --am-t: 25%; }
+[data-minimap-strip]:nth-child(44 of [data-minimap-strip]) { --am-t: 50%; }
+[data-minimap-strip]:nth-child(45 of [data-minimap-strip]) { --am-t: 75%; }
+[data-minimap-strip]:nth-child(n+46 of [data-minimap-strip]) { --am-t: 100%; }
+
+[data-minimap-strip].scale-x-100 {
+  background-color: var(--am-ink) !important;
+  background-image: linear-gradient(90deg, var(--am-ink), var(--am-spec) 78%, var(--am-core)) !important;
+  box-shadow: 0 0 4px var(--am-halo), 0 0 10px color-mix(in srgb, var(--am-ink) 28%, transparent) !important;
+}
+[data-minimap-strip]::after {
+  background-color: var(--am-core) !important;
+  background-image: linear-gradient(90deg, var(--am-core), var(--am-spec) 56%, var(--am-core)) !important;
+}
+[data-minimap-strip][data-in-view="true"]::after {
+  box-shadow: 0 0 3px var(--am-halo), 0 0 9px color-mix(in srgb, var(--am-ink) 30%, transparent) !important;
+}
+:where(:root:not(.dark)) [data-minimap-strip] {
+  --am-ink: color-mix(in oklab, var(--am-pigment) 64%, #180f24);
+  --am-core: color-mix(in oklab, var(--am-ink) 70%, #180f24);
+  --am-spec: #180f24;
+  --am-halo: color-mix(in srgb, var(--am-pigment) 42%, transparent);
+  background-color: color-mix(in srgb, var(--am-ink) calc(22% + var(--am-alpha) * .65), transparent) !important;
+}
+
+div:where(:has(> [data-minimap-strip]))::before,
+div:where(:has(> [data-minimap-strip]))::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  left: -14px;
+  width: 36px;
+  --am-end: var(--am-mid);
+  --am-lilac: var(--am-return);
+  --am-rose: var(--am-lilac);
+  --am-warm: var(--am-rose);
+  --am-heat: var(--am-warm);
+  --am-strength: 1;
+  --am-wake: 0;
+  --am-fog: var(--am-veil);
+  --am-depth: 48px;
+  opacity: calc((var(--am-fog) + var(--am-wake)) * var(--am-strength));
+  transition: opacity .34s ease;
+}
+div:where(:has(> [data-minimap-strip]))::before {
+  top: -16px;
+  bottom: -16px;
+  background: linear-gradient(to bottom in oklch,
+    var(--am-start) 16px, var(--am-mid) 88px, var(--am-return) 168px,
+    var(--am-lilac) 216px, var(--am-rose) 272px, var(--am-warm) 312px, var(--am-heat) 356px);
+  --am-mask:
+    linear-gradient(to right, transparent, #0002 9px, #0007 14.5px, #0009 16px,
+      #0005 18.5px, #0002 24px, transparent),
+    linear-gradient(transparent, #0009 16px, #000b 58%, #000d calc(100% - 18px), transparent);
+  -webkit-mask-image: var(--am-mask);
+  -webkit-mask-composite: source-in;
+  mask-image: var(--am-mask);
+  mask-composite: intersect;
+}
+div:where(:has(> [data-minimap-strip]))::after {
+  bottom: -14px;
+  height: clamp(26px, 32% + 16px, var(--am-depth));
+  --am-flare: color-mix(in oklab, var(--am-end) 62%, white);
+  background:
+    radial-gradient(ellipse 2.2px 35% at 16px 60%, var(--am-flare), var(--am-end) 38%, transparent),
+    radial-gradient(ellipse 1.6px 28% at calc(16px + var(--am-offset)) 44%, var(--am-echo, var(--am-end)), transparent),
+    radial-gradient(ellipse 9px 42% at 17px 55%, color-mix(in srgb, var(--am-end) 48%, transparent), transparent),
+    radial-gradient(ellipse 17px 48% at 18px 50%, color-mix(in srgb, var(--am-end) 24%, transparent), transparent);
+  filter: blur(.85px);
+  transform-origin: 16px 76%;
+}
+div:where(:has(> :nth-child(13 of [data-minimap-strip])))::after {
+  --am-end: var(--am-return);
+  --am-echo: var(--am-mid);
+}
+div:where(:has(> :nth-child(22 of [data-minimap-strip])))::before,
+div:where(:has(> :nth-child(22 of [data-minimap-strip])))::after {
+  --am-lilac: #c078d6;
+  --am-end: var(--am-lilac);
+  --am-echo: var(--am-return);
+  --am-fog: calc(var(--am-veil) + .03);
+}
+div:where(:has(> :nth-child(28 of [data-minimap-strip])))::before,
+div:where(:has(> :nth-child(28 of [data-minimap-strip])))::after {
+  --am-rose: #ef8faf;
+  --am-end: var(--am-rose);
+  --am-echo: #c078d6;
+  --am-fog: calc(var(--am-veil) + .06);
+}
+div:where(:has(> :nth-child(35 of [data-minimap-strip])))::before,
+div:where(:has(> :nth-child(35 of [data-minimap-strip])))::after {
+  --am-warm: #f98983;
+  --am-end: var(--am-warm);
+  --am-echo: #ef8faf;
+  --am-fog: .19;
+  --am-depth: 54px;
+}
+div:where(:has(> :nth-child(39 of [data-minimap-strip])))::before,
+div:where(:has(> :nth-child(39 of [data-minimap-strip])))::after {
+  --am-heat: color-mix(in oklch, #ff4c64 46%, #f98983);
+  --am-end: var(--am-heat);
+  --am-echo: #f98983;
+  --am-fog: .22;
+  --am-depth: 60px;
+}
+div:where(:has(> :nth-child(44 of [data-minimap-strip])))::before,
+div:where(:has(> :nth-child(44 of [data-minimap-strip])))::after {
+  --am-heat: color-mix(in oklch, #ff4c64 58%, #ef8faf);
+  --am-end: var(--am-heat);
+  --am-echo: #ff856b;
+  --am-fog: .25;
+  --am-depth: 70px;
+}
+div:where(:has(> [data-minimap-strip]):has(> span > .dropdown-glass))::before,
+div:where(:has(> [data-minimap-strip]):has(> span > .dropdown-glass))::after {
+  --am-wake: .16;
+}
+:where(:root:not(.dark)) div:where(:has(> [data-minimap-strip]))::before,
+:where(:root:not(.dark)) div:where(:has(> [data-minimap-strip]))::after {
+  --am-strength: .62;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  div:where(:has(> :nth-child(38 of [data-minimap-strip])))::after {
+    animation: am-v3-ember 7.2s ease-in-out infinite;
+  }
+  div:where(:has(> :nth-child(44 of [data-minimap-strip])))::after {
+    animation-duration: 5.6s;
+  }
+}
+@keyframes am-v3-ember {
+  0%, 100% { transform: translate3d(0, 3px, 0) scaleY(.86); opacity: calc(.16 * var(--am-strength)); }
+  45% { transform: translate3d(.6px, -1.5px, 0) scaleY(1.03); opacity: calc(.36 * var(--am-strength)); }
+  75% { transform: translate3d(-.6px, -5px, 0) scaleY(1.08); opacity: calc(.22 * var(--am-strength)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-workspace-area="conversation"]::after { content: none !important; }
+  [data-workspace-area="conversation"]::before,
+  [data-workspace-area="conversation"]::after,
+  [data-slot="composer-host"]:where(:has([data-chat-composer-form])),
+  [data-slot="composer-host"]:where(:has([data-chat-composer-form]))::after,
+  [data-slot="composer-host"]:where(:has([data-chat-composer-form])) > div::after,
+  [data-chat-composer-transition-actions] span:where(:has(> button[type="submit"]))::before,
+  [data-chat-composer-transition-actions] span:where(:has(> button[type="submit"]))::after,
+  [data-chat-composer-transition-actions] button[type="submit"],
+  [data-chat-composer-transition-actions] button[type="submit"]::before,
+  [data-chat-composer-transition-actions] button[type="submit"] > svg,
+  [data-chat-composer-transition-actions] button[type="button"]:where(:has(svg[viewBox="0 0 12 12"] rect[width="8"][height="8"])),
+  [data-chat-composer-transition-actions] button[type="button"]:where(:has(svg[viewBox="0 0 12 12"] rect[width="8"][height="8"]))::before,
+  [data-chat-composer-transition-actions] button[type="button"]:where(:has(svg[viewBox="0 0 12 12"] rect[width="8"][height="8"]))::after,
+  div:where(:has(> [data-minimap-strip]))::before,
+  div:where(:has(> [data-minimap-strip]))::after,
+  [data-chat-composer-transition-actions] button[type="button"]:where(:has(svg[viewBox="0 0 12 12"] rect[width="8"][height="8"])) > svg {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+    scale: 1 !important;
+  }
+}
