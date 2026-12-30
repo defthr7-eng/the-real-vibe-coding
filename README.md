@@ -10,7 +10,7 @@ Pure-CSS Animated Dark-Plum Aurora Themes for **[T3 Code](https://t3.codes)**
 [![T3 Code](https://img.shields.io/badge/T3_Code-The_Real_Vibe_Coding-9977ed?style=flat-square)](#快速安装导入)
 [![Pure CSS](https://img.shields.io/badge/Pure_CSS-Zero_JS-54d9ff?style=flat-square)](#工程与性能优化)
 [![Recommended](https://img.shields.io/badge/首选主推-星潮_Lite-a479ff?style=flat-square)](./themes/ok-aurora-lite.json)
-[![License: MIT](https://img.shields.io/badge/License-MIT-ef8faf?style=flat-square)](./LICENSE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red?style=flat-square)](./LICENSE)
 
 <br />
 
@@ -102,4 +102,4 @@ Pure-CSS Animated Dark-Plum Aurora Themes for **[T3 Code](https://t3.codes)**
 
 ## License
 
-[MIT](./LICENSE)
+[MIT + No Capture License (MITNC-1.1)](./LICENSE) (`LicenseRef-MITNC-1.1`, based on [the-shop/mitnc](https://github.com/the-shop/mitnc)).
